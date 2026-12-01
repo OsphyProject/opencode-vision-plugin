@@ -80,7 +80,7 @@ Command output is a synthetic session message: it appears in the transcript, and
       "package": "opencode-vision-plugin",
       "options": {
         // "provider/model" to pin a model.
-        "model": "9router/vision",
+        "model": "model-id",
         // "inherit" (default) | "auto" | false
         "autoModel": "inherit",
         // "auto" (default) | "off"
