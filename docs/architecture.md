@@ -128,5 +128,6 @@ A command reply is only observable as a session message once the session can com
 ## Roadmap
 
 - Real capability probe (`/vision-doctor --verify`) using a small fixture, cached per model and config version.
+- Command replies that do not spend a model turn. A server plugin only has synthetic session messages today; a small TUI part could render status output directly.
 - Optional `analyze_image`-style tool for images that never become a path.
 - MCP entry point for clients other than OpenCode.
