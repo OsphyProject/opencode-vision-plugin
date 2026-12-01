@@ -60,9 +60,66 @@ function makeContext(input: {
   defaultModel?: { providerID: string; modelID: string }
   options?: Record<string, unknown>
 }) {
-  const agents = input.agents.map((agent) => ({ ...agent }))
+  const cloneAgent = (agent: FakeAgent): FakeAgent => ({
+    ...agent,
+    permissions: agent.permissions ? agent.permissions.map((rule) => ({ ...rule })) : undefined,
+  })
+  const baseAgents = input.agents.map(cloneAgent)
+  const agents: FakeAgent[] = []
   const skills: FakeSkill[] = []
   const commands: FakeCommand[] = []
+  const agentTransforms = new Set<(editor: unknown) => void>()
+  const skillTransforms = new Set<(editor: unknown) => void>()
+  const commandTransforms = new Set<(editor: unknown) => void>()
+
+  // The real registry replays every active transform onto a fresh value whenever
+  // one is added or disposed. Mirroring that here is what lets tests observe a
+  // disposed registration actually removing the agent or skill it created.
+  function rebuildAgents() {
+    agents.splice(0, agents.length, ...baseAgents.map(cloneAgent))
+    const editor = {
+      list: () => agents,
+      get: (id: string) => agents.find((agent) => agent.id === id),
+      default: () => {},
+      update: (id: string, update: (agent: FakeAgent) => void) => {
+        let agent = agents.find((entry) => entry.id === id)
+        if (!agent) {
+          agent = { id, name: id, mode: "primary", permissions: [] }
+          agents.push(agent)
+        }
+        update(agent)
+      },
+      remove: (id: string) => {
+        const index = agents.findIndex((entry) => entry.id === id)
+        if (index >= 0) agents.splice(index, 1)
+      },
+    }
+    for (const callback of agentTransforms) callback(editor)
+  }
+
+  function rebuildSkills() {
+    skills.splice(0, skills.length)
+    const editor = {
+      list: () => skills,
+      get: (id: string) => skills.find((skill) => skill.id === id),
+      add: (skill: FakeSkill) => void skills.push(skill),
+      update: (id: string, update: (skill: FakeSkill) => void) => {
+        const skill = skills.find((entry) => entry.id === id)
+        if (skill) update(skill)
+      },
+      remove: (id: string) => {
+        const index = skills.findIndex((entry) => entry.id === id)
+        if (index >= 0) skills.splice(index, 1)
+      },
+    }
+    for (const callback of skillTransforms) callback(editor)
+  }
+
+  function rebuildCommands() {
+    commands.splice(0, commands.length)
+    const editor = { add: (command: FakeCommand) => void commands.push(command) }
+    for (const callback of commandTransforms) callback(editor)
+  }
   const storage = new Map<string, unknown>()
   const synthetic: string[] = []
   const events = makeEvents()
@@ -95,42 +152,38 @@ function makeContext(input: {
     agent: {
       list: async () => agents,
       transform: async (callback: (editor: unknown) => void) => {
-        callback({
-          list: () => agents,
-          get: (id: string) => agents.find((agent) => agent.id === id),
-          default: () => {},
-          update: (id: string, update: (agent: FakeAgent) => void) => {
-            let agent = agents.find((entry) => entry.id === id)
-            if (!agent) {
-              agent = { id, name: id, mode: "primary", permissions: [] }
-              agents.push(agent)
-            }
-            update(agent)
+        agentTransforms.add(callback)
+        rebuildAgents()
+        return {
+          dispose: async () => {
+            agentTransforms.delete(callback)
+            rebuildAgents()
           },
-          remove: (id: string) => {
-            const index = agents.findIndex((entry) => entry.id === id)
-            if (index >= 0) agents.splice(index, 1)
-          },
-        })
+        }
       },
     },
     skill: {
       transform: async (callback: (editor: unknown) => void) => {
-        callback({
-          list: () => skills,
-          get: (id: string) => skills.find((skill) => skill.id === id),
-          add: (skill: FakeSkill) => void skills.push(skill),
-          update: (id: string, update: (skill: FakeSkill) => void) => {
-            const skill = skills.find((entry) => entry.id === id)
-            if (skill) update(skill)
+        skillTransforms.add(callback)
+        rebuildSkills()
+        return {
+          dispose: async () => {
+            skillTransforms.delete(callback)
+            rebuildSkills()
           },
-          remove: () => {},
-        })
+        }
       },
     },
     command: {
       transform: async (callback: (editor: unknown) => void) => {
-        callback({ add: (command: FakeCommand) => void commands.push(command) })
+        commandTransforms.add(callback)
+        rebuildCommands()
+        return {
+          dispose: async () => {
+            commandTransforms.delete(callback)
+            rebuildCommands()
+          },
+        }
       },
     },
     session: {
@@ -159,6 +212,12 @@ const textModel: ModelLike = {
   enabled: true,
   capabilities: { input: ["text"] },
   cost: [{ input: 1, output: 1 }],
+}
+
+const visionAlt: ModelLike = {
+  ...visionModel,
+  id: "vision-alt",
+  name: "Vision Alt",
 }
 
 describe("plugin setup", () => {
@@ -279,6 +338,13 @@ describe("plugin setup", () => {
       defaultModel: { providerID: "acme", modelID: "text" },
     })
 
+    harness.storage.set("vision.model", {
+      key: "acme/vision",
+      providerID: "acme",
+      id: "vision",
+      at: new Date().toISOString(),
+    })
+
     await plugin.setup(harness.ctx as never)
     const command = harness.commands.find((entry) => entry.name === "vision-model")
 
@@ -288,6 +354,105 @@ describe("plugin setup", () => {
     expect(text).toContain("## Vision")
     expect(text).toContain("acme/vision")
     expect(text).not.toContain("Expected `provider/model`")
+  })
+
+  it("clears a stored pin and explains when the option keeps overriding it", async () => {
+    const harness = makeContext({
+      models: [textModel, visionModel],
+      agents: [{ id: "build", mode: "primary" }],
+      defaultModel: { providerID: "acme", modelID: "text" },
+      options: { model: "acme/vision" },
+    })
+
+    harness.storage.set("vision.model", {
+      key: "acme/vision",
+      providerID: "acme",
+      id: "vision",
+      at: new Date().toISOString(),
+    })
+
+    await plugin.setup(harness.ctx as never)
+    const command = harness.commands.find((entry) => entry.name === "vision-model")
+
+    await command?.execute({ sessionID: "ses_test", prompt: { text: "/vision-model auto" } })
+
+    const text = harness.synthetic.at(-1) ?? ""
+    expect(text).toContain("Stored pin cleared")
+    expect(text).toContain("options.model")
+    expect(harness.storage.has("vision.model")).toBe(false)
+  })
+
+  it("clears the pin without the override note when no option is set", async () => {
+    const harness = makeContext({
+      models: [textModel, visionModel],
+      agents: [{ id: "build", mode: "primary" }],
+      defaultModel: { providerID: "acme", modelID: "text" },
+    })
+
+    harness.storage.set("vision.model", {
+      key: "acme/vision",
+      providerID: "acme",
+      id: "vision",
+      at: new Date().toISOString(),
+    })
+
+    await plugin.setup(harness.ctx as never)
+    const command = harness.commands.find((entry) => entry.name === "vision-model")
+
+    await command?.execute({ sessionID: "ses_test", prompt: { text: "/vision-model auto" } })
+
+    const text = harness.synthetic.at(-1) ?? ""
+    expect(text).toContain("Pin cleared")
+    expect(text).not.toContain("Stored pin cleared")
+    expect(text).not.toContain("options.model")
+    expect(harness.storage.has("vision.model")).toBe(false)
+  })
+
+  it("re-binds the agent to the inherited model when a pin is cleared", async () => {
+    const harness = makeContext({
+      models: [textModel, visionModel, visionAlt],
+      agents: [{ id: "build", mode: "primary" }],
+      defaultModel: { providerID: "acme", modelID: "vision" },
+    })
+
+    await plugin.setup(harness.ctx as never)
+    const command = harness.commands.find((entry) => entry.name === "vision-model")
+
+    await command?.execute({ sessionID: "ses_test", prompt: { text: "acme/vision-alt" } })
+    expect(harness.agents.find((entry) => entry.id === "vision")?.model).toEqual({
+      providerID: "acme",
+      id: "vision-alt",
+    })
+
+    await command?.execute({ sessionID: "ses_test", prompt: { text: "auto" } })
+
+    expect(harness.storage.has("vision.model")).toBe(false)
+    expect(harness.agents.find((entry) => entry.id === "vision")?.model).toEqual({
+      providerID: "acme",
+      id: "vision",
+    })
+  })
+
+  it("removes the agent and skill when clearing a pin leaves no usable model", async () => {
+    const harness = makeContext({
+      models: [textModel, visionModel],
+      agents: [{ id: "build", mode: "primary" }],
+      defaultModel: { providerID: "acme", modelID: "text" },
+    })
+
+    await plugin.setup(harness.ctx as never)
+    const command = harness.commands.find((entry) => entry.name === "vision-model")
+
+    await command?.execute({ sessionID: "ses_test", prompt: { text: "acme/vision" } })
+    expect(harness.agents.some((entry) => entry.id === "vision")).toBe(true)
+    expect(harness.skills.map((skill) => skill.id)).toEqual(["vision"])
+
+    await command?.execute({ sessionID: "ses_test", prompt: { text: "auto" } })
+
+    expect(harness.storage.has("vision.model")).toBe(false)
+    expect(harness.agents.some((entry) => entry.id === "vision")).toBe(false)
+    expect(harness.skills).toHaveLength(0)
+    expect(harness.synthetic.at(-1)).toContain("Choose one with /vision-model")
   })
 
   it("accepts the argument with or without the command prefix", async () => {

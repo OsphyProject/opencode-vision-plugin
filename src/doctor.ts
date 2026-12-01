@@ -10,6 +10,7 @@ export interface DoctorInput {
   grants: Array<{ id: string; grant: boolean }>
   pinned?: string
   stored?: string
+  maxCandidates?: number
 }
 
 function formatCost(model: {
@@ -43,12 +44,18 @@ export function buildDoctorReport(input: DoctorInput): string {
   lines.push("")
 
   if (input.resolution.candidates.length > 0) {
+    const max = input.maxCandidates ?? 25
+    const shown = input.resolution.candidates.slice(0, max)
     lines.push("## Candidates")
     lines.push("")
     lines.push("| model | name | notes |")
     lines.push("| --- | --- | --- |")
-    for (const model of input.resolution.candidates.slice(0, 10)) {
+    for (const model of shown) {
       lines.push(`| \`${modelKey(model)}\` | ${model.name ?? "-"} | ${formatCost(model)} |`)
+    }
+    const rest = input.resolution.candidates.length - shown.length
+    if (rest > 0) {
+      lines.push(`| \`…and ${rest} more\` | | run \`/vision-doctor deep\` for the full list |`)
     }
     lines.push("")
   }

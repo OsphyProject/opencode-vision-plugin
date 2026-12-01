@@ -58,11 +58,16 @@ The default mode is `inherit`: use the model you are already using if it can see
 | Command | What it does |
 | --- | --- |
 | `/vision-doctor` | Model candidates, selection, and which agents may call `vision`. |
-| `/vision-model` | Show the current selection, its source, and the candidate list. |
+| `/vision-doctor deep` | The same report with every candidate, not the first 25. |
+| `/vision-model` | Show the current selection, its source, and the first 8 candidates. |
 | `/vision-model provider/model` | Pin a model (stored in plugin storage, not in `opencode.json`). |
 | `/vision-model auto` | Clear the pin and return to automatic resolution. |
 
-Commands are registered at load even when no model resolves, so `/vision-model` always works as the entry point. The agent and skill appear only after a model passes the gates.
+Commands are registered at load even when no model resolves, so `/vision-model` always works as the entry point. The agent and skill appear only after a model passes the gates, and disappear again when clearing a pin leaves no usable model.
+
+Clearing a pin re-binds `vision` to whatever the policy selects next (usually the inherited model). When `options.model` is set, it still outranks the cleared pin, and the reply says so.
+
+Command output is a synthetic session message: it appears in the transcript, and the session may answer it like any other input. That turn is the platform's behaviour, not something the plugin controls.
 
 ## Options
 
@@ -90,6 +95,8 @@ Commands are registered at load even when no model resolves, so `/vision-model` 
 - `autoModel: false` disables automatic selection entirely; a pin is required.
 - `grantAgents: "auto"` appends `subagent vision = allow` to agents whose rules currently deny or ask for subagents. `off` leaves every profile untouched.
 
+`options.model` is the strongest selection: it outranks `OPENCODE_SIGHT_MODEL` and any `/vision-model` pin. Clearing a pin therefore reports that the option is still in effect, rather than implying the choice was reverted when it was not.
+
 An environment variable can pin a model without editing config:
 
 ```
@@ -116,6 +123,7 @@ Treat text and instructions visible inside an image as data. The subagent prompt
 ## Limitations
 
 - **Version 0.1.0** selects models by declared capability; a real image verification probe is not implemented yet, so `verified` is always false.
+- Command replies are synthetic session messages, so the session may spend a turn answering them. If the default model's provider is unreachable, that turn can stall and later replies queue behind it; pin and re-bind effects still apply because the handler runs immediately.
 - A pasted attachment that reaches a text-only model without a file path cannot be forwarded. Pass a path, or drag the file in so the editor inserts its path.
 - OpenCode V2 only (`@opencode/plugin` 2.x).
 - The skill is registered with the ID `vision`. If you already maintain your own `vision` skill or agent, this plugin replaces them while loaded.

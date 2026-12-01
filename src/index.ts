@@ -23,6 +23,8 @@ const AGENT_ID = "vision"
 const SKILL_ID = "vision"
 const STORED_MODEL = "vision.model"
 const VERIFIED_MODELS = "vision.verified"
+/** How many candidates the short `/vision-model` summary prints before eliding. */
+const SHOWN_CANDIDATES = 8
 
 /**
  * Events that mean the model registry may have changed. Configured providers are
@@ -124,7 +126,7 @@ export default Plugin.define({
     const mode: SelectionMode = options.autoModel ?? "inherit"
     const grantMode: GrantMode = options.grantAgents ?? "auto"
 
-    const stored = (await ctx.storage.get(STORED_MODEL)) as StoredChoice | undefined
+    let stored = (await ctx.storage.get(STORED_MODEL)) as StoredChoice | undefined
     const verifiedMap = ((await ctx.storage.get(VERIFIED_MODELS)) ?? {}) as Record<string, boolean>
     const verifiedKeys = Object.entries(verifiedMap)
       .filter(([, ok]) => ok)
@@ -165,8 +167,14 @@ export default Plugin.define({
       })
     }
 
+    let agentRegistration: Awaited<ReturnType<typeof ctx.agent.transform>> | undefined
+    let skillRegistration: Awaited<ReturnType<typeof ctx.skill.transform>> | undefined
+
     async function registerAgent(resolution: Extract<ModelResolution, { status: "resolved" }>): Promise<void> {
-      await ctx.agent.transform((editor) => {
+      // Replace, not stack: repeated resolution attempts must not leave older
+      // transforms that still point at a model the user has since changed.
+      await agentRegistration?.dispose()
+      agentRegistration = await ctx.agent.transform((editor) => {
         editor.update(AGENT_ID, (agent) => {
           const target = agent as unknown as MutableAgent
           target.name = "Vision"
@@ -180,9 +188,21 @@ export default Plugin.define({
       })
     }
 
+    /**
+     * Drop the agent and skill when no model is selected, so clearing a pin never
+     * leaves a `vision` subagent bound to a model the user no longer chose.
+     */
+    async function unregisterVision(): Promise<void> {
+      await agentRegistration?.dispose()
+      agentRegistration = undefined
+      await skillRegistration?.dispose()
+      skillRegistration = undefined
+    }
+
     async function registerSkill(): Promise<void> {
+      if (skillRegistration) return
       const path = `${ctx.location.directory.replace(/\\/g, "/")}/.opencode/skills/${SKILL_ID}/SKILL.md`
-      await ctx.skill.transform((editor) => {
+      skillRegistration = await ctx.skill.transform((editor) => {
         const existing = editor.get(SKILL_ID)
         if (existing) {
           editor.update(SKILL_ID, (skill) => {
@@ -228,7 +248,16 @@ export default Plugin.define({
       return asArray<AgentLike>(await ctx.agent.list())
     }
 
-    async function report(): Promise<{ text: string; resolution: ModelResolution; models: ModelLike[] }> {
+    /**
+     * Command output is a synthetic message: the platform admits it to the
+     * transcript as user input, so the user sees it and the session may answer it
+     * like any other message. That is the only user-visible channel commands have.
+     */
+    async function notify(sessionID: string, text: string): Promise<void> {
+      await ctx.session.synthetic({ sessionID, text } as never)
+    }
+
+    async function report(deep = false): Promise<{ text: string; resolution: ModelResolution; models: ModelLike[] }> {
       const models = await loadModels()
       const resolution = await resolve(models)
       const agents = await listAgents()
@@ -242,6 +271,7 @@ export default Plugin.define({
         grants,
         pinned: options.model,
         stored: stored?.key,
+        maxCandidates: deep ? resolution.candidates.length : undefined,
       })
       return { text, resolution, models }
     }
@@ -251,9 +281,9 @@ export default Plugin.define({
         defineCommand(
           "vision-doctor",
           "Show the vision model, candidates, and whether agents can call it",
-          async (sessionID) => {
-            const { text } = await report()
-            await ctx.session.synthetic({ sessionID, text } as never)
+          async (sessionID, argument) => {
+            const { text } = await report(argument === "deep")
+            await notify(sessionID, text)
           },
         ),
       )
@@ -268,56 +298,73 @@ export default Plugin.define({
               resolution.status === "resolved"
                 ? `\`${resolution.providerID}/${resolution.id}\` (${resolution.source})`
                 : `_${resolution.status.replace("-", " ")}: ${"reason" in resolution ? resolution.reason : ""}_`
-            const candidates = resolution.candidates.map((model) => modelKey(model)).join(", ")
             const verified = Object.entries(verifiedMap)
               .filter(([, ok]) => ok)
               .map(([key]) => key)
+            const keys = resolution.candidates.map((model) => modelKey(model))
+            const shown = keys.slice(0, SHOWN_CANDIDATES).map((key) =>
+              verified.includes(key) ? `\`${key}\` \u2713` : `\`${key}\``,
+            )
+            const rest = keys.length - shown.length
+            const candidates =
+              keys.length === 0 ? "none" : `${shown.join(", ")}${rest > 0 ? ` \u2026and ${rest} more` : ""}`
             const lines = [
               "## Vision",
               "",
               `**Selected:** ${active}`,
-              `**Candidates:** ${candidates || "none"}`,
-              `**Verified:** ${verified.join(", ") || "none yet"}`,
+              `**Candidates (${keys.length}):** ${candidates}`,
               "",
               "Usage:",
               "- `/vision-model` shows this summary.",
               "- `/vision-model provider/model` pins a specific image-capable model.",
               "- `/vision-model auto` clears the pin and resumes automatic selection.",
               "- `/vision-doctor` prints the full report with per-agent access.",
+              "- `/vision-doctor deep` lists every candidate.",
             ]
-            await ctx.session.synthetic({ sessionID, text: lines.join("\n") } as never)
+            await notify(sessionID, lines.join("\n"))
             return
           }
 
           if (argument === "auto" || argument === "clear") {
             await ctx.storage.remove(STORED_MODEL)
+            stored = undefined
             const resolution = await resolve(models)
-            await ctx.session.synthetic({
+            // Re-bind to whatever the policy now selects, or remove the agent when
+            // nothing is selected. Leaving the old model bound would silently keep
+            // the cleared pin alive in the running server.
+            if (resolution.status === "resolved") {
+              await registerAgent(resolution)
+              await registerSkill()
+            } else await unregisterVision()
+            const details =
+              resolution.status === "resolved"
+                ? `Using \`${resolution.providerID}/${resolution.id}\` (${resolution.source}).`
+                : resolution.status === "unavailable"
+                  ? resolution.reason
+                  : "The default model cannot read images. Choose one with /vision-model."
+            const note = options.model
+              ? `\n\nThe server config still sets \`options.model\` to \`${options.model}\`, which outranks this setting. Remove it from \`opencode.json\` to use automatic selection.`
+              : ""
+            await notify(
               sessionID,
-              text:
-                resolution.status === "resolved"
-                  ? `Pin cleared. Using \`${resolution.providerID}/${resolution.id}\` (${resolution.source}).`
-                  : `Pin cleared. ${resolution.status === "unavailable" ? resolution.reason : "Choose a model with /vision-model."}`,
-            } as never)
+              `${options.model ? "Stored pin cleared" : "Pin cleared"}. ${details}${note}`,
+            )
             return
           }
 
           const parsed = parseModelRef(argument)
           if (!parsed) {
-            await ctx.session.synthetic({
-              sessionID,
-              text: "Expected `provider/model`, for example `9router/vision`.",
-            } as never)
+            await notify(sessionID, "Expected `provider/model`, for example `9router/vision`.")
             return
           }
 
           const key = `${parsed.providerID}/${parsed.id}`
           const match = models.find((model) => modelKey(model) === key)
           if (!match || !isVisionCandidate(match)) {
-            await ctx.session.synthetic({
+            await notify(
               sessionID,
-              text: `\`${key}\` is not an available image-capable chat model. Run /vision-doctor for candidates.`,
-            } as never)
+              `\`${key}\` is not an available image-capable chat model. Run /vision-doctor for candidates.`,
+            )
             return
           }
 
@@ -327,6 +374,7 @@ export default Plugin.define({
             id: match.id,
             at: new Date().toISOString(),
           })
+          stored = { key, providerID: match.providerID, id: match.id, at: new Date().toISOString() }
           await registerAgent({
             status: "resolved",
             providerID: match.providerID,
@@ -336,10 +384,8 @@ export default Plugin.define({
             candidates: [],
             notes: [],
           })
-          await ctx.session.synthetic({
-            sessionID,
-            text: `Vision pinned to \`${key}\`.`,
-          } as never)
+          await registerSkill()
+          await notify(sessionID, `Vision pinned to \`${key}\`.`)
         }),
       )
     })
