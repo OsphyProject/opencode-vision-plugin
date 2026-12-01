@@ -1,7 +1,7 @@
 {
-  "name": "opencode-sight",
+  "name": "opencode-vision-plugin",
   "version": "0.1.0",
-  "description": "Vision for text-only OpenCode agents. Registers a vision subagent and routing skill from the image-capable models you already have configured.",
+  "description": "OpenCode vision plugin: give text-only OpenCode agents image understanding using the image-capable models you already have configured.",
   "type": "module",
   "exports": {
     ".": "./src/index.ts"
@@ -14,14 +14,16 @@
   "keywords": [
     "opencode",
     "opencode-plugin",
+    "opencode-vision",
     "vision",
+    "image-understanding",
     "multimodal",
     "image",
     "agent"
   ],
   "license": "MIT",
   "author": "Osphy",
-  "repository": "github:osphyyt01-svg/opencode-sight",
+  "repository": "github:OsphyProject/opencode-vision-plugin",
   "engines": {
     "node": ">=20"
   },

@@ -1,8 +1,8 @@
-# opencode-sight
+# OpenCode Vision Plugin
 
-Vision for text-only OpenCode agents. One install, no duplicated keys, no hand-edited config.
+A vision plugin for OpenCode: give text-only agents image understanding. One install, no duplicated keys, no hand-edited config.
 
-`opencode-sight` is an OpenCode V2 plugin. On load it registers a `vision` subagent and a routing skill using the image-capable models **you already have configured** in OpenCode. The subagent reads image files with `read` and returns observations to the parent model.
+`opencode-vision-plugin` is an OpenCode V2 plugin. On load it registers a `vision` subagent and a routing skill using the image-capable models **you already have configured** in OpenCode. The subagent reads image files with `read` and returns observations to the parent model.
 
 ```
 text-only agent → skill decides to delegate → vision subagent → read(path) → vision model → text → parent answers
@@ -10,7 +10,7 @@ text-only agent → skill decides to delegate → vision subagent → read(path)
 
 ## Why this one
 
-Other vision plugins ask for an endpoint, an API key and a model name. OpenCode already knows all three. `opencode-sight` reads that registry instead:
+Other vision plugins ask for an endpoint, an API key and a model name. OpenCode already knows all three. `opencode-vision-plugin` reads that registry instead:
 
 - no provider, key or endpoint of its own;
 - no files copied into `agents/` or `skills/`;
@@ -20,7 +20,7 @@ Other vision plugins ask for an endpoint, an API key and a model name. OpenCode 
 ## Install
 
 ```bash
-opencode plugin add github:osphyyt01-svg/opencode-sight
+opencode plugin add github:OsphyProject/opencode-vision-plugin
 ```
 
 Restart OpenCode if your client does not reload plugins automatically.
@@ -48,7 +48,7 @@ Nothing is invented. If no model passes, the plugin registers **no** agent and l
 Resolution order:
 
 ```
-options.model → OPENCODE_SIGHT_MODEL → /vision-model pin → current default model → auto (only in auto mode) → stop
+options.model → OPENCODE_VISION_MODEL → /vision-model pin → current default model → auto (only in auto mode) → stop
 ```
 
 The default mode is `inherit`: use the model you are already using if it can see. If it cannot, the plugin does not silently pick a different provider — you get a short list and choose once.
@@ -77,7 +77,7 @@ Command output is a synthetic session message: it appears in the transcript, and
 {
   "plugins": [
     {
-      "package": "opencode-sight",
+      "package": "opencode-vision-plugin",
       "options": {
         // "provider/model" to pin a model.
         "model": "9router/vision",
@@ -95,13 +95,15 @@ Command output is a synthetic session message: it appears in the transcript, and
 - `autoModel: false` disables automatic selection entirely; a pin is required.
 - `grantAgents: "auto"` appends `subagent vision = allow` to agents whose rules currently deny or ask for subagents. `off` leaves every profile untouched.
 
-`options.model` is the strongest selection: it outranks `OPENCODE_SIGHT_MODEL` and any `/vision-model` pin. Clearing a pin therefore reports that the option is still in effect, rather than implying the choice was reverted when it was not.
+`options.model` is the strongest selection: it outranks `OPENCODE_VISION_MODEL` and any `/vision-model` pin. Clearing a pin therefore reports that the option is still in effect, rather than implying the choice was reverted when it was not.
 
 An environment variable can pin a model without editing config:
 
 ```
-OPENCODE_SIGHT_MODEL=provider/model
+OPENCODE_VISION_MODEL=provider/model
 ```
+
+`OPENCODE_SIGHT_MODEL` is still read as a legacy alias when the new name is unset.
 
 ## What it touches
 

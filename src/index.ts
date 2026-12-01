@@ -120,7 +120,7 @@ const AGENT_PERMISSIONS: PermissionRule[] = [
 ]
 
 export default Plugin.define({
-  id: "opencode-sight",
+  id: "opencode-vision-plugin",
   async setup(ctx) {
     const options = readOptions(ctx.options)
     const mode: SelectionMode = options.autoModel ?? "inherit"
@@ -159,7 +159,7 @@ export default Plugin.define({
       return resolveVisionModel({
         models,
         pinned: options.model,
-        env: process.env.OPENCODE_SIGHT_MODEL,
+        env: process.env.OPENCODE_VISION_MODEL ?? process.env.OPENCODE_SIGHT_MODEL,
         stored: stored?.key,
         defaultRef,
         mode,
@@ -396,7 +396,7 @@ export default Plugin.define({
     try {
       await ctx.model.reload()
     } catch (error) {
-      console.warn(`[opencode-sight] could not reload the model registry: ${String(error)}`)
+      console.warn(`[opencode-vision-plugin] could not reload the model registry: ${String(error)}`)
     }
 
     async function activate(candidates: ModelLike[]): Promise<boolean> {
@@ -407,7 +407,7 @@ export default Plugin.define({
       await grantAccessToAgents()
       const verified = resolution.verified ? "verified" : "unverified"
       console.log(
-        `[opencode-sight] vision uses ${resolution.providerID}/${resolution.id} (${resolution.source}, ${verified})`,
+        `[opencode-vision-plugin] vision uses ${resolution.providerID}/${resolution.id} (${resolution.source}, ${verified})`,
       )
       return true
     }
@@ -419,7 +419,7 @@ export default Plugin.define({
     const initial = await resolve(initialModels)
     const reason =
       initial.status === "unavailable" ? initial.reason : initial.status === "choice-required" ? initial.reason : ""
-    console.warn(`[opencode-sight] vision is not active yet: ${reason}`)
+    console.warn(`[opencode-vision-plugin] vision is not active yet: ${reason}`)
 
     void (async () => {
       try {
@@ -427,7 +427,7 @@ export default Plugin.define({
           if (await activate(await loadModels())) break
         }
       } catch (error) {
-        console.warn(`[opencode-sight] stopped waiting for the model registry: ${String(error)}`)
+        console.warn(`[opencode-vision-plugin] stopped waiting for the model registry: ${String(error)}`)
       }
     })()
   },

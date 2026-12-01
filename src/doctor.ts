@@ -22,9 +22,9 @@ function formatCost(model: {
 
 export function buildDoctorReport(input: DoctorInput): string {
   const lines: string[] = []
-  lines.push("# opencode-sight doctor")
+  lines.push("# opencode-vision-plugin doctor")
   lines.push("")
-  lines.push(`- plugin: opencode-sight ${input.version}`)
+  lines.push(`- plugin: opencode-vision-plugin ${input.version}`)
   lines.push(`- selection mode: ${input.mode === false ? "off" : input.mode}`)
   lines.push(`- models: ${input.capableModels} of ${input.totalModels} declare image input`)
   if (input.pinned) lines.push(`- pinned: ${input.pinned}`)
