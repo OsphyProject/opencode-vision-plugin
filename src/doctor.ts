@@ -3,6 +3,8 @@ import { cheapestCost, modelKey } from "./model-policy"
 
 export interface DoctorInput {
   version: string
+  /** Host OpenCode version, shown separately from the plugin's own version. */
+  appVersion?: string
   mode: SelectionMode
   resolution: ModelResolution
   totalModels: number
@@ -25,6 +27,7 @@ export function buildDoctorReport(input: DoctorInput): string {
   lines.push("# opencode-vision-plugin doctor")
   lines.push("")
   lines.push(`- plugin: opencode-vision-plugin ${input.version}`)
+  if (input.appVersion) lines.push(`- opencode: ${input.appVersion}`)
   lines.push(`- selection mode: ${input.mode === false ? "off" : input.mode}`)
   lines.push(`- models: ${input.capableModels} of ${input.totalModels} declare image input`)
   if (input.pinned) lines.push(`- pinned: ${input.pinned}`)
@@ -77,6 +80,8 @@ export function buildDoctorReport(input: DoctorInput): string {
     lines.push("Set `grantAgents: \"auto\"` or add a `subagent vision` allow rule to each profile.")
   }
   lines.push("")
-  lines.push("Run `/vision-model` to list or pin a model. Version 0.1.0 selects by declared capability; a real image check is not implemented yet.")
+  lines.push(
+    `Run \`/vision-model\` to list or pin a model. Version ${input.version} selects by declared capability; a real image check is not implemented yet.`,
+  )
   return lines.join("\n")
 }

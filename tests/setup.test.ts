@@ -1,6 +1,12 @@
+import { readFileSync } from "node:fs"
 import { describe, expect, it } from "vitest"
 import plugin from "../src/index"
+import { PLUGIN_VERSION } from "../src/version"
 import type { ModelLike } from "../src/model-policy"
+
+const packageVersion = (
+  JSON.parse(readFileSync(new URL("../package.json", import.meta.url), "utf8")) as { version: string }
+).version
 
 interface FakeAgent {
   id: string
@@ -502,5 +508,41 @@ describe("plugin setup", () => {
 
     expect(harness.agents.some((entry) => entry.id === "vision")).toBe(false)
     expect(harness.synthetic.at(-1)).toContain("not an available image-capable")
+  })
+
+  it("reports the plugin version and keeps the host version separate", async () => {
+    const harness = makeContext({
+      models: [textModel, visionModel],
+      agents: [{ id: "build", mode: "primary" }],
+      defaultModel: { providerID: "acme", modelID: "vision" },
+    })
+
+    await plugin.setup(harness.ctx as never)
+    const doctor = harness.commands.find((entry) => entry.name === "vision-doctor")
+    await doctor?.execute({ sessionID: "ses_test", prompt: { text: "/vision-doctor" } })
+
+    const text = harness.synthetic.at(-1) ?? ""
+    expect(text).toContain(`plugin: opencode-vision-plugin ${PLUGIN_VERSION}`)
+    expect(text).toContain("opencode: 2.4.3")
+    expect(text).not.toContain("opencode-vision-plugin 2.4.3")
+    expect(PLUGIN_VERSION).toBe(packageVersion)
+  })
+
+  it("warns that a config pin outranks a command pin after a restart", async () => {
+    const harness = makeContext({
+      models: [textModel, visionModel, visionAlt],
+      agents: [{ id: "build", mode: "primary" }],
+      defaultModel: { providerID: "acme", modelID: "text" },
+      options: { model: "acme/vision" },
+    })
+
+    await plugin.setup(harness.ctx as never)
+    const command = harness.commands.find((entry) => entry.name === "vision-model")
+    await command?.execute({ sessionID: "ses_test", prompt: { text: "/vision-model acme/vision-alt" } })
+
+    const text = harness.synthetic.at(-1) ?? ""
+    expect(text).toContain("Vision pinned to `acme/vision-alt`")
+    expect(text).toContain("options.model")
+    expect(text).toContain("after a restart")
   })
 })

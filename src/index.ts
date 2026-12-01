@@ -18,6 +18,7 @@ import {
 import { VISION_SYSTEM_PROMPT } from "./prompts"
 import { SKILL_CONTENT, SKILL_DESCRIPTION } from "./skill-content"
 import { buildDoctorReport } from "./doctor"
+import { PLUGIN_VERSION } from "./version"
 
 const AGENT_ID = "vision"
 const SKILL_ID = "vision"
@@ -263,7 +264,8 @@ export default Plugin.define({
       const agents = await listAgents()
       const grants = agents.map((agent) => ({ id: agent.id, grant: needsVisionGrant(agent, grantMode) }))
       const text = buildDoctorReport({
-        version: ctx.app.version,
+        version: PLUGIN_VERSION,
+        appVersion: ctx.app.version,
         mode,
         resolution,
         totalModels: models.length,
@@ -385,7 +387,13 @@ export default Plugin.define({
             notes: [],
           })
           await registerSkill()
-          await notify(sessionID, `Vision pinned to \`${key}\`.`)
+          // options.model outranks the stored choice in resolveVisionModel(), so a
+          // command pin only survives a restart when no different config pin exists.
+          const override =
+            options.model && options.model !== key
+              ? `\n\nThe server config still sets \`options.model\` to \`${options.model}\`, which outranks this pin after a restart.`
+              : ""
+          await notify(sessionID, `Vision pinned to \`${key}\`.${override}`)
         }),
       )
     })
