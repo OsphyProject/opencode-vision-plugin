@@ -21,6 +21,7 @@
   ],
   "license": "MIT",
   "author": "Osphy",
+  "repository": "github:osphyyt01-svg/opencode-sight",
   "engines": {
     "node": ">=20"
   },

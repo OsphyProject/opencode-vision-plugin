@@ -20,7 +20,7 @@ Other vision plugins ask for an endpoint, an API key and a model name. OpenCode 
 ## Install
 
 ```bash
-opencode plugin add github:USERNAME/opencode-sight
+opencode plugin add github:osphyyt01-svg/opencode-sight
 ```
 
 Restart OpenCode if your client does not reload plugins automatically.
